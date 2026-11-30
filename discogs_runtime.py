@@ -50,6 +50,13 @@ DEFAULTS: dict[str, Any] = {
     'auto_disc_map': False,
     'cover_art': True,
     'cover_art_scope': 'front',
+    # Artwork in folders beside your files: Artwork/CAA (every Cover Art Archive image) and
+    # Artwork/Discogs (every Discogs image), cover.jpg, and the front cover embedded in each saved
+    # file. On, it replaces Discogs as a Picard cover art source (see discogs_artwork).
+    'artwork_folders': True,
+    'artwork_embed_front': True,
+    'artwork_discogs_fallback': True,    # Discogs' primary image is the cover when the Cover Art Archive has no front
+    'artwork_max_images': 50,            # most Discogs images saved per release, the primary one included
     'use_cache': True,
     # Write a collaboration as one artist name per MusicBrainz artist ID
     # ("Max Corbacho", "Bruno Sanfilippo") instead of Picard's joined credit,

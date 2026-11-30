@@ -108,6 +108,7 @@ from .discogs_copy import _folder as _album_folder_of
 from .discogs_kind import copy_kind, kind_against
 from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
+from . import discogs_artwork as artwork
 from .discogs_ocr_bridge import OcrBridge, embedded_dir, partial_message, unavailable_message
 from . import discogs_mapping as _dm
 from .tm_readers import mb_linked_discogs_ids
@@ -536,6 +537,66 @@ def apply_to_late_file(api, track, file) -> None:
             log.debug('Discogs Enrichment: copy marks for a late file failed', exc_info=True)
 
 
+def _artwork_cache() -> str:
+    base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+    return os.path.join(base, 'discogs-enrichment', 'artwork')
+
+
+def _artwork_log(message: str) -> None:
+    log.info('Discogs Enrichment: %s', message)
+
+
+def _artwork_agent() -> str:
+    from .discogs_client import USER_AGENT
+    return USER_AGENT
+
+
+def artwork_album_processor(api, album, metadata, release) -> None:
+    """Every album, with or without a Discogs match: start fetching its Cover Art Archive images."""
+    try:
+        if not settings['artwork_folders'] or not getattr(album, 'id', None):
+            return
+        root = artwork.cache_root(_artwork_cache(), album.id)
+        artwork.start_caa(root, album.id, _artwork_agent(), logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the artwork download could not start', exc_info=True)
+
+
+def _stage_discogs_artwork(mb_release_id, release_data) -> None:
+    """The Discogs release is known: fetch its images (the first is the primary one)."""
+    try:
+        if not settings['artwork_folders'] or not mb_release_id or not release_data:
+            return
+        uris = [img.get('uri') for img in (release_data.get('images') or []) if isinstance(img, dict)]
+        if not uris or not settings['token']:
+            return
+        root = artwork.cache_root(_artwork_cache(), mb_release_id)
+        artwork.start_discogs(root, release_data.get('id'), uris, settings['token'], _artwork_agent(),
+                              max_images=settings['artwork_max_images'] or 50, logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the Discogs artwork download could not start', exc_info=True)
+
+
+def artwork_after_save(api, file) -> None:
+    """After a save: embed the front cover in the saved file and copy the staged artwork beside it."""
+    try:
+        if not settings['artwork_folders']:
+            return
+        meta = file.metadata
+        mb_release_id = meta.get('musicbrainz_albumid')
+        if not getattr(file, 'filename', None) or not mb_release_id:
+            return
+        prefix = artwork.album_prefix(
+            meta.getall('albumartist') or meta.getall('artist'), meta.get('album'),
+            [meta.get('originaldate'), meta.get('originalyear'), meta.get('date')])
+        artwork.copy_after_save(
+            artwork.cache_root(_artwork_cache(), mb_release_id), file.filename, prefix,
+            embed=bool(settings['artwork_embed_front']),
+            discogs_fallback=bool(settings['artwork_discogs_fallback']), logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the artwork could not be copied after saving', exc_info=True)
+
+
 def save_lrc(api, file) -> None:
     """After a save: the track's time-synced lyrics as an .lrc beside it (when switched on)."""
     try:
@@ -955,6 +1016,7 @@ def process_album(api, album, metadata, release) -> None:
                 log.error('Discogs Enrichment: copy marks failed to start', exc_info=True)
             log.info('Discogs Enrichment: applied fields %r to album %r (%d target(s))',
                      list(fields.keys()), album, len(targets))
+            _stage_discogs_artwork(getattr(album, 'id', None), release_data)
 
         master_id = release_data.get('master_id')
         if not master_id:
@@ -2034,6 +2096,16 @@ class DiscogsOptionsPage(OptionsPage):
 
         # --- cover art --------------------------------------------------
         layout.addWidget(_section_label(self, 'Cover art'))
+        self.artwork_folders_checkbox = QtWidgets.QCheckBox(
+            'Save artwork in Artwork/CAA and Artwork/Discogs beside the files', self)
+        self.artwork_folders_checkbox.setToolTip(
+            'Every Cover Art Archive image goes to Artwork/CAA and every Discogs image to Artwork/Discogs, '
+            'named "artist - year - album - front.jpg" / "... - image 001.jpg", plus cover.jpg. '
+            'Copied when Picard saves the files. On, Discogs is not also a Picard cover art source.')
+        layout.addWidget(self.artwork_folders_checkbox)
+        self.artwork_embed_checkbox = QtWidgets.QCheckBox(
+            'Embed the front cover in each saved file (Cover Art Archive front, else Discogs primary)', self)
+        layout.addWidget(self.artwork_embed_checkbox)
         self.cover_art_checkbox = QtWidgets.QCheckBox('Provide Discogs cover art', self)
         self.cover_art_checkbox.setToolTip(
             'Adds Discogs as a cover art source. You must also enable it in '
@@ -2436,6 +2508,8 @@ class DiscogsOptionsPage(OptionsPage):
         self.protected_field.setText('')
         self.skip_preview_checkbox.setChecked(False)
         self.auto_disc_map_checkbox.setChecked(False)
+        self.artwork_folders_checkbox.setChecked(True)
+        self.artwork_embed_checkbox.setChecked(True)
         self.cover_art_checkbox.setChecked(True)
         _select_by_data(self.cover_art_scope_combo, ART_FRONT)
         self.use_cache_checkbox.setChecked(True)
@@ -2494,6 +2568,8 @@ class DiscogsOptionsPage(OptionsPage):
         self.protected_field.setText(s['protected_tags'] or '')
         self.skip_preview_checkbox.setChecked(bool(s['skip_preview']))
         self.auto_disc_map_checkbox.setChecked(bool(s['auto_disc_map']))
+        self.artwork_folders_checkbox.setChecked(bool(s['artwork_folders']))
+        self.artwork_embed_checkbox.setChecked(bool(s['artwork_embed_front']))
         self.cover_art_checkbox.setChecked(bool(s['cover_art']))
         _select_by_data(self.cover_art_scope_combo, s['cover_art_scope'] or ART_FRONT)
         self._update_art_warning()
@@ -2557,6 +2633,8 @@ class DiscogsOptionsPage(OptionsPage):
         s['protected_tags'] = self.protected_field.text().strip()
         s['skip_preview'] = self.skip_preview_checkbox.isChecked()
         s['auto_disc_map'] = self.auto_disc_map_checkbox.isChecked()
+        s['artwork_folders'] = self.artwork_folders_checkbox.isChecked()
+        s['artwork_embed_front'] = self.artwork_embed_checkbox.isChecked()
         s['cover_art'] = self.cover_art_checkbox.isChecked()
         s['cover_art_scope'] = self.cover_art_scope_combo.currentData()
         s['use_cache'] = self.use_cache_checkbox.isChecked()
@@ -2920,6 +2998,9 @@ class _DiscogsSearchBase(BaseAction):
             if not settings['import_notes']:
                 fields.pop('discogs_notes', None)
             mode = settings['merge_mode'] or MODE_COMBINE
+            # artwork for the first selected item's MusicBrainz release (staged now, copied when saved)
+            for _owner, _md in pairs[:1]:
+                _stage_discogs_artwork(_md.get('musicbrainz_albumid'), release_data)
 
             # Multi-disc handling: a Discogs box set is ONE release, but
             # Picard splits it up, and the order it lists things in need not
@@ -3522,10 +3603,13 @@ def enable(api) -> None:
     api.register_track_metadata_processor(split_track_collaborations, priority=100)
     api.register_track_metadata_processor(english_track_names, priority=90)
     api.register_album_metadata_processor(process_album)
+    api.register_album_metadata_processor(artwork_album_processor)
     # Closes the race between the asynchronous Discogs reply and Picard
     # linking files to tracks; see apply_to_late_file().
     api.register_file_post_addition_to_track_processor(apply_to_late_file)
     api.register_file_post_save_processor(save_lrc)
+    api.register_file_post_save_processor(artwork_after_save)
+    artwork.prune_cache(_artwork_cache(), 7, _artwork_log)
     api.register_options_page(DiscogsOptionsPage)
 
     api.register_album_action(DiscogsSearchAction)
