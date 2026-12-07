@@ -473,10 +473,10 @@ class TwoOnOne(unittest.TestCase):
     def test_only_the_pressing_is_written(self):
         fields = {'album': 'Beginnings / Tomorrow', 'artist': ['Steve Howe', 'Tomorrow'], 'date': '2002',
                   'originaldate': '2002', 'releasecountry': 'RU', 'catalognumber': 'SHWCD 14120201',
-                  'label': 'Not On Label', 'media': 'CD', 'discogs_release_id': '8752298',
+                  'label': 'Not On Label', 'media': 'CD', 'Discogs_Release_ID': '8752298',
                   'performer:guitar': 'Steve Howe', '~discogs_track_length': '1:00'}
         self.assertEqual(set(dm.pressing_only(fields)),
-                         {'date', 'releasecountry', 'catalognumber', 'label', 'media', 'discogs_release_id'})
+                         {'date', 'releasecountry', 'catalognumber', 'label', 'media', 'Discogs_Release_ID'})
 
 
 class FastFirst(unittest.TestCase):

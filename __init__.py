@@ -538,8 +538,8 @@ def apply_to_late_file(api, track, file) -> None:
 
 
 def _artwork_cache() -> str:
-    base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
-    return os.path.join(base, 'discogs-enrichment', 'artwork')
+    # same location as the plugin's own staging folder
+    return os.path.join(os.path.expanduser('~/.config/MusicBrainz/Picard'), 'discogs_artwork_cache')
 
 
 def _artwork_log(message: str) -> None:
@@ -763,7 +763,7 @@ def _settle_artist_credits(metadata, names_before: dict, supplied, op: str = 'id
         prefer_mb = (settings['merge_mode'] or MODE_COMBINE) != MODE_DISCOGS_ONLY
         # MusicBrainz IDs of the Discogs release's artists, looked up when the release
         # was fetched; lets a collaborator MusicBrainz's credit is missing be added.
-        discogs_artists = release_artists_for(metadata.get('discogs_release_id'))
+        discogs_artists = release_artists_for(metadata.get('Discogs_Release_ID') or metadata.get('discogs_release_id'))
         changes = settle_artist_credits(metadata, names_before, supplied, prefer_mb, discogs_artists)
     except Exception:
         log.debug('Discogs Enrichment: could not settle artist credits', exc_info=True)
@@ -908,7 +908,7 @@ def process_album(api, album, metadata, release) -> None:
             return
         fields = _shape_fields(extract_discogs_fields(release_data))
         if not settings['import_notes']:
-            fields.pop('discogs_notes', None)
+            fields.pop('Discogs_Release_Notes', None)
         if state['wide']:
             # another pressing than yours: only what it tells of the album
             fields = album_wide_only(fields)
@@ -2996,7 +2996,7 @@ class _DiscogsSearchBase(BaseAction):
 
             fields = _shape_fields(extract_discogs_fields(release_data))
             if not settings['import_notes']:
-                fields.pop('discogs_notes', None)
+                fields.pop('Discogs_Release_Notes', None)
             mode = settings['merge_mode'] or MODE_COMBINE
             # artwork for the first selected item's MusicBrainz release (staged now, copied when saved)
             for _owner, _md in pairs[:1]:
@@ -3280,7 +3280,7 @@ class _DiscogsSearchBase(BaseAction):
         for owner, _md in pairs:
             try:
                 owning = _album_owning(owner)
-                mark_you_chose(owning, fields.get('discogs_release_id'))
+                mark_you_chose(owning, fields.get('Discogs_Release_ID'))
                 if owning is not None and all(owning is not a for a in chosen_albums):
                     chosen_albums.append(owning)
             except Exception:

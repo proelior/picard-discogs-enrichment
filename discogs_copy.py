@@ -95,6 +95,8 @@ def parse_map(text: str) -> dict:
 def _get(m, key) -> list[str]:
     try:
         values = m.getall(key)
+        if not values and key.startswith('Discogs_'):      # FLAC hands names back lower-cased
+            values = m.getall(key.lower())
     except AttributeError:
         values = m.get(key) or []
         values = values if isinstance(values, list) else [values]
@@ -110,7 +112,7 @@ def edition_tags(m, hd: bool = False) -> dict:
             t[key] = v
     # Discogs' format descriptions ("Deluxe Edition", "Reissue", "Unofficial Release") read with
     # the medium, as TagMender reads Discogs' "CD, Album, Deluxe Edition" (not written so)
-    descriptions = _get(m, 'discogs_format_descriptions')
+    descriptions = _get(m, 'Discogs_Format_Descriptions')
     if descriptions and t.get('media'):
         t['media'] = [', '.join([t['media'][0], *descriptions])] + t['media'][1:]
     comment = _get(m, '~releasecomment') or _get(m, 'releasecomment')
@@ -188,7 +190,7 @@ def compilation_tags(m, path: str, p: dict, grouping_free: bool = False) -> dict
                                  'grouping')}
     if grouping_free:
         t['grouping'] = []
-    if any('compilation' in x.casefold() for x in _get(m, 'media') + _get(m, 'discogs_format_descriptions')):
+    if any('compilation' in x.casefold() for x in _get(m, 'media') + _get(m, 'Discogs_Format_Descriptions')):
         t[comp.HIDDEN_COMPILATION] = ['1']
     va = comp.is_various(t)
     single = p['comp_single_artist'] and not va and comp.is_single_compilation(t)

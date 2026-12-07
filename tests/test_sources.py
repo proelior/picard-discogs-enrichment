@@ -105,13 +105,13 @@ class SamePressing(unittest.TestCase):
 
 class AlbumWide(unittest.TestCase):
     def test_no_pressing_details(self):
-        fields = {'genre': ['Rock'], 'discogs_style': ['Prog Rock'], 'discogs_master_id': '1517',
+        fields = {'genre': ['Rock'], 'Discogs_Style': ['Prog Rock'], 'Discogs_Master_ID': '1517',
                   'originalyear': '2001', 'performer:bass': 'Justin Chancellor', 'media': 'CD',
                   'catalognumber': '61422-31160-2', 'label': 'Volcano', 'barcode': '614223116020',
-                  'releasecountry': 'US', 'date': '2003', 'discogs_release_id': '7304432',
-                  'discogs_company_pressed_by': 'Sonopress USA', 'discogs_notes': 'Jewel case'}
+                  'releasecountry': 'US', 'date': '2003', 'Discogs_Release_ID': '7304432',
+                  'discogs_company_pressed_by': 'Sonopress USA', 'Discogs_Release_Notes': 'Jewel case'}
         self.assertEqual(sorted(dm.album_wide_only(fields)),
-                         ['discogs_master_id', 'discogs_style', 'genre', 'originalyear', 'performer:bass'])
+                         ['Discogs_Master_ID', 'Discogs_Style', 'genre', 'originalyear', 'performer:bass'])
 
 
 if __name__ == '__main__':

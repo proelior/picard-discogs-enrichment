@@ -80,11 +80,44 @@ BACKFILL_ONLY_FIELDS = (
 # is_supplementary_field() below, since those can't be listed exhaustively
 # up front.
 SUPPLEMENTARY_FIELDS = (
-    'discogs_style',
-    'discogs_catalognumber',
-    'discogs_release_id',
-    'discogs_notes',
+    'Discogs_Style',
+    'Discogs_Catalog_Number',
+    'Discogs_Release_ID',
+    'Discogs_Release_Notes',
 )
+
+
+# Tag names as the plugin's own naming scheme writes them: Discogs_Title_Case.
+# (Internally the fork used lower-case discogs_* names.)
+_TAG_WORDS = {'id': 'ID', 'dj': 'DJ', 'url': 'URL'}
+
+
+def plugin_tag(slug: str) -> str:
+    """'pressed_by' -> 'Discogs_Pressed_By'; 'master_id' -> 'Discogs_Master_ID'."""
+    words = [w for w in re.split(r'_+', str(slug).strip('_')) if w]
+    return 'Discogs_' + '_'.join(_TAG_WORDS.get(w, w.capitalize()) for w in words)
+
+
+def tag_startswith(name, prefix: str) -> bool:
+    """Case-insensitive prefix test: Picard keeps the case a tag was written with,
+    but Vorbis (FLAC) names come back lower-cased when a file is loaded."""
+    return str(name).lower().startswith(prefix.lower())
+
+
+def get_tag_ci(metadata, name: str) -> str:
+    """First value of a tag, whatever case the file stored its name in."""
+    wanted = name.lower()
+    for key in list(metadata.keys()):
+        if str(key).lower() == wanted:
+            try:
+                values = metadata.getall(key)
+            except AttributeError:
+                values = metadata.get(key) or []
+                values = values if isinstance(values, list) else [values]
+            for value in values:
+                if str(value).strip():
+                    return str(value)
+    return ''
 
 
 def is_supplementary_field(field: str) -> bool:
@@ -95,11 +128,8 @@ def is_supplementary_field(field: str) -> bool:
     """
     return (
         field in SUPPLEMENTARY_FIELDS
-        or field.startswith('performer:')
-        or field.startswith('discogs_credit_')
-        or field.startswith('discogs_company_')
-        or field.startswith('discogs_identifier_')
-        or field.startswith('discogs_')
+        or tag_startswith(field, 'performer:')
+        or tag_startswith(field, 'discogs_')
     )
 
 
@@ -157,8 +187,12 @@ NON_PERFORMANCE_ROLES = {
 # anything not explicitly listed, so nothing is silently dropped.
 COMPANY_ROLE_TO_SLUG = {
     'pressed by': 'pressed_by',
+    'manufactured by': 'pressed_by',        # as the plugin does
+    'glass mastered at': 'pressed_by',
     'mastered at': 'mastered_at',
-    'lacquer cut at': 'mastered_at',
+    'lacquer cut at': 'lacquer_cut_at',
+    'recorded at': 'recorded_at',
+    'mixed at': 'mixed_at',
     'distributed by': 'distributed_by',
     'published by': 'published_by',
     'licensed to': 'licensed_to',
@@ -166,8 +200,19 @@ COMPANY_ROLE_TO_SLUG = {
     'copyright (c)': 'copyright',
     'marketed by': 'marketed_by',
     'record company': 'record_company',
-    'manufactured by': 'manufactured_by',
 }
+_COMPANY_TAGS = frozenset(plugin_tag(s) for s in set(COMPANY_ROLE_TO_SLUG.values()))
+
+
+def _credit_tag(role_lower: str, role: str) -> str:
+    """Non-performance credit -> the plugin's own tag (Discogs_Artwork_By, ...)."""
+    if 'photograph' in role_lower:
+        return plugin_tag('photography_by')
+    if 'lacquer cut' in role_lower:
+        return plugin_tag('lacquer_cut_by')
+    if any(k in role_lower for k in ('artwork', 'design', 'illustrat', 'art direction', 'cover')):
+        return plugin_tag('artwork_by')
+    return plugin_tag('credit_' + _slugify(role))
 
 
 def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
@@ -209,7 +254,7 @@ def extract_credits(extraartists: list[dict]) -> dict[str, list[str]]:
             if role_lower in CREDIT_ROLE_TO_TAG:
                 tag = CREDIT_ROLE_TO_TAG[role_lower]
             elif role_lower in NON_PERFORMANCE_ROLES:
-                tag = f'discogs_credit_{_slugify(role)}'
+                tag = _credit_tag(role_lower, role)
             else:
                 tag = f'performer:{role_lower}'
             out.setdefault(tag, [])
@@ -233,7 +278,7 @@ def extract_company_credits(companies: list[dict]) -> dict[str, list[str]]:
         if not name or not role_text:
             continue
         slug = COMPANY_ROLE_TO_SLUG.get(role_text.lower(), _slugify(role_text))
-        field = f'discogs_company_{slug}'
+        field = plugin_tag(slug)
         out.setdefault(field, [])
         for index, existing in enumerate(out[field]):
             if fold_for_compare(existing) == fold_for_compare(name):
@@ -696,6 +741,62 @@ def dedupe(values) -> list:
     return [chosen[key] for key in order]
 
 
+def discogs_album_artist(artists) -> str:
+    """Album artist exactly as the plugin writes Discogs_Album_Artist: Discogs' own names, the
+    "(2)" disambiguation suffix kept, joins from Discogs, 'Various' -> 'Various Artists'."""
+    named = [a for a in (artists or []) if isinstance(a, dict) and str(a.get('name') or '').strip()]
+    parts = []
+    for i, a in enumerate(named):
+        parts.append(a['name'].strip())
+        if i < len(named) - 1:
+            join = str(a.get('join') or '').strip()
+            parts.append(', ' if not join or join == ',' else f' {join} ')
+    text = ''.join(parts)
+    return 'Various Artists' if text.strip().lower() in ('various', 'various artists') else text
+
+
+def extract_plugin_extras(release: dict[str, Any]) -> dict[str, str | list[str]]:
+    """The tags the plugin writes beside what the fork already did (names as in the plugin)."""
+    out: dict[str, str | list[str]] = {}
+    artists = release.get('artists') or []
+    if name := discogs_album_artist(artists):
+        out['Discogs_Album_Artist'] = name
+    if artists and isinstance(artists[0], dict) and artists[0].get('id'):
+        out['Discogs_Artist_ID'] = str(artists[0]['id'])
+        out['Discogs_Artist_URL'] = f"https://www.discogs.com/artist/{artists[0]['id']}"
+    if release.get('id'):
+        out['Discogs_Release_URL'] = f"https://www.discogs.com/release/{release['id']}"
+    if release.get('master_id'):
+        out['Discogs_Master_URL'] = f"https://www.discogs.com/master/{release['master_id']}"
+    if genres := dedupe(release.get('genres')):
+        out['Discogs_Genre'] = '; '.join(genres)
+    if release.get('country'):
+        out['Discogs_Country'] = str(release['country']).strip()
+    labels = [re.sub(r'\s+', ' ', str(l.get('name') or '')).strip() for l in release.get('labels') or []]
+    if labels := dedupe(x for x in labels if x):
+        out['Discogs_Label'] = '; '.join(labels)
+    barcodes = [str(i.get('value') or '').strip() for i in release.get('identifiers') or []
+                if str(i.get('type') or '').lower() == 'barcode']
+    if barcodes := dedupe(b for b in barcodes if b):
+        out['Discogs_Barcode'] = '; '.join(barcodes)
+    formats, names = [], []
+    for fmt in release.get('formats') or []:
+        name = str(fmt.get('name') or '')
+        name = 'Blu-ray' if name in ('Blu-Ray', 'Blu-ray') else name
+        qty = str(fmt.get('qty') or '1')
+        descs = [d.replace('Blu-Ray', 'Blu-ray') for d in fmt.get('descriptions') or [] if isinstance(d, str)]
+        bits = ([f'{qty}x'] if qty != '1' else []) + ([name] if name else []) + descs
+        if bits:
+            formats.append(', '.join(bits))
+        if name and name not in names:
+            names.append(name)
+    if formats:
+        out['Discogs_Format'] = '; '.join(formats)
+    if names:
+        out['Discogs_Format_Name'] = '; '.join(names)
+    return out
+
+
 def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]]:
     """Pull the fields we care about out of a Discogs release JSON blob."""
     out: dict[str, str | list[str]] = {}
@@ -714,7 +815,7 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         out['genre'] = genres
 
     if styles := dedupe(release.get('styles')):
-        out['discogs_style'] = styles
+        out['Discogs_Style'] = styles
 
     if labels := release.get('labels'):
         label_names = dedupe(clean_artist_name(entry.get('name')) for entry in labels)
@@ -732,7 +833,7 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
             out['label'] = label_names
         if catnos:
             out['catalognumber'] = catnos
-            out['discogs_catalognumber'] = catnos
+            out['Discogs_Catalog_Number'] = catnos
 
     for identifier in release.get('identifiers') or []:
         if identifier.get('type') == 'Barcode' and identifier.get('value'):
@@ -753,7 +854,7 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         # Always keep the pressing's own date under its own name. If the
         # user prefers the original release date in `date`, this is where
         # the specific pressing's date remains visible.
-        out['discogs_released'] = date_value
+        out['Discogs_Released'] = date_value
         # Baseline original date, so that ONE Discogs release always yields
         # ONE original year across every disc it contains. Without this,
         # a release with no Discogs master (common for compilations) left
@@ -779,17 +880,18 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         if media:
             out['media'] = media
         if descriptions:
-            out['discogs_format_descriptions'] = descriptions
+            out['Discogs_Format_Descriptions'] = descriptions
 
     if release_id := release.get('id'):
-        out['discogs_release_id'] = str(release_id)
+        out['Discogs_Release_ID'] = str(release_id)
 
     if notes := release.get('notes'):
         # Discogs notes are free text and can be long — keep them, but this
         # is exactly the kind of field a user may want to disable via the
         # options page, since it can be noisy.
-        out['discogs_notes'] = notes.strip()
+        out['Discogs_Release_Notes'] = notes.strip()
 
+    out.update(extract_plugin_extras(release))
     out.update(extract_credits(release.get('extraartists', [])))
     out.update(extract_company_credits(release.get('companies', [])))
     out.update(extract_remaining_release_fields(release))
@@ -852,7 +954,7 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
         if tag == 'barcode':
             continue  # already set (normalized) by extract_discogs_fields
         if not tag:
-            tag = f'discogs_identifier_{_slugify(itype)}'
+            tag = plugin_tag('identifier_' + _slugify(itype))
         display = f'{value} ({description})' if description else value
         existing = out.get(tag)
         if isinstance(existing, list):
@@ -867,19 +969,19 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
     if series := release.get('series'):
         names = dedupe(clean_artist_name(s.get('name')) for s in series)
         if names:
-            out['discogs_series'] = names
+            out['Discogs_Series'] = names
 
     community = release.get('community') or {}
     if isinstance(community, dict):
         rating = community.get('rating') or {}
         if isinstance(rating, dict):
             if rating.get('average'):
-                out['discogs_community_rating'] = str(rating['average'])
+                out['Discogs_Rating'] = str(rating['average'])
             if rating.get('count'):
-                out['discogs_community_rating_count'] = str(rating['count'])
+                out['Discogs_Rating_Count'] = str(rating['count'])
         for key in ('have', 'want'):
             if community.get(key) is not None:
-                out[f'discogs_community_{key}'] = str(community[key])
+                out[plugin_tag(key)] = str(community[key])          # Discogs_Have / Discogs_Want
 
     # Remaining simple scalars, captured generically so future Discogs
     # additions aren't silently lost.
@@ -889,7 +991,7 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
         if key in ('status', 'series', 'community'):
             continue  # handled explicitly above
         if isinstance(value, (str, int, float, bool)) and str(value).strip():
-            tag = f'discogs_{_slugify(key)}'
+            tag = 'Discogs_Release_Notes' if key == 'notes' else plugin_tag(_slugify(key))
             if tag not in out:
                 out[tag] = str(value).strip()
 
@@ -1778,14 +1880,14 @@ def rank_release_candidates(results: list[dict], mb: dict[str, str]) -> list[tup
 # Volatile marketplace/community numbers. These are a snapshot at tagging
 # time — have/want counts and prices change daily — so they are opt-in.
 MARKETPLACE_FIELDS = frozenset({
-    'discogs_community_have',
-    'discogs_community_want',
-    'discogs_community_rating',
-    'discogs_community_rating_count',
-    'discogs_num_for_sale',
-    'discogs_lowest_price',
-    'discogs_estimated_weight',
-    'discogs_data_quality',
+    'Discogs_Have',
+    'Discogs_Want',
+    'Discogs_Rating',
+    'Discogs_Rating_Count',
+    'Discogs_Num_For_Sale',
+    'Discogs_Lowest_Price',
+    'Discogs_Estimated_Weight',
+    'Discogs_Data_Quality',
 })
 
 STYLE_SEPARATE = 'separate'   # styles stay in discogs_style only
@@ -1817,13 +1919,13 @@ def apply_style_mode(fields: dict, mode: str) -> dict:
     detail ("Prog Rock", "Symphonic"), but styles land in discogs_style
     where most players ignore them. Mutates and returns `fields`.
     """
-    styles = fields.get('discogs_style')
+    styles = fields.get('Discogs_Style')
     if not styles:
         return fields
     style_list = styles if isinstance(styles, list) else [styles]
     if mode == STYLE_GENRE:
         fields['genre'] = list(style_list)
-        fields.pop('discogs_style', None)
+        fields.pop('Discogs_Style', None)
     elif mode == STYLE_BOTH:
         existing = fields.get('genre') or []
         existing = existing if isinstance(existing, list) else [existing]
@@ -1859,9 +1961,9 @@ def filter_fields(
             continue
         if not performers and name.startswith('performer:'):
             continue
-        if not companies and name.startswith('discogs_company_'):
+        if not companies and name in _COMPANY_TAGS:
             continue
-        if not identifiers and name.startswith('discogs_identifier_'):
+        if not identifiers and tag_startswith(name, 'Discogs_Identifier_'):
             continue
         out[name] = value
     return out
@@ -2355,7 +2457,7 @@ def holds_more_than_album(release: dict, album_title: str, album_tracks: int) ->
 # must not fill these (the tag sources' "album-wide only")
 PRESSING_ONLY_FIELDS = frozenset({'date', 'releasecountry', 'catalognumber', 'label', 'media', 'barcode',
                                   'asin', 'releasestatus', 'totaldiscs', 'disctotal', 'discsubtitle'})
-ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_genre'})
+ALBUM_WIDE_DISCOGS = frozenset({'Discogs_Master_ID', 'Discogs_Style', 'Discogs_Genre'})
 # MusicBrainz's tags of a pressing that is not yours, dropped when Discogs (first) wrote none
 MB_PRESSING_TAGS = ('media', 'catalognumber', 'label', 'barcode', 'releasecountry', 'date', 'asin')
 # what your copy was made from (discogs_kind) as MusicBrainz's media name
@@ -2401,13 +2503,13 @@ def album_wide_only(fields: dict) -> dict:
     """FIELDS less what is true of one pressing only: what a release of another pressing than
     yours may still tell of the album (genre, style, credits, master, original year, names)."""
     return {k: v for k, v in fields.items()
-            if k not in PRESSING_ONLY_FIELDS and (not k.startswith('discogs_') or k in ALBUM_WIDE_DISCOGS)}
+            if k not in PRESSING_ONLY_FIELDS and (not tag_startswith(k, 'discogs_') or k in ALBUM_WIDE_DISCOGS)}
 
 
 def pressing_only(fields: dict) -> dict:
     """FIELDS less everything but the pressing's tags (PRESSING_TAGS and Discogs' own)."""
     return {k: v for k, v in fields.items()
-            if k in PRESSING_TAGS or (k.startswith('discogs_') and not k.startswith('~'))}
+            if k in PRESSING_TAGS or (tag_startswith(k, 'discogs_') and not k.startswith('~'))}
 
 
 def picker_search_terms(text: str) -> dict:
