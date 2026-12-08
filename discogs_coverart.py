@@ -54,6 +54,10 @@ class CoverArtProviderDiscogs(CoverArtProvider):
 
     def enabled(self):
         self.op = plugin_log.new_operation('art')
+        if settings['artwork_folders']:
+            plugin_log.decision(self.op, 'cover art provider off: the artwork folders (Artwork/CAA, '
+                                         'Artwork/Discogs) save Discogs images instead')
+            return False
         scope = settings['cover_art_scope'] or ART_FRONT
         # The base class stops a provider once a front image has been found.
         # That is right when we only want the front, but wrong when the user

@@ -105,56 +105,56 @@ class SamePressing(unittest.TestCase):
 
 class AlbumWide(unittest.TestCase):
     def test_no_pressing_details(self):
-        fields = {'genre': ['Rock'], 'discogs_style': ['Prog Rock'], 'discogs_master_id': '1517',
+        fields = {'genre': ['Rock'], 'Discogs_Style': ['Prog Rock'], 'Discogs_Master_ID': '1517',
                   'originalyear': '2001', 'performer:bass': 'Justin Chancellor', 'media': 'CD',
                   'catalognumber': '61422-31160-2', 'label': 'Volcano', 'barcode': '614223116020',
-                  'releasecountry': 'US', 'date': '2003', 'discogs_release_id': '7304432',
-                  'discogs_company_pressed_by': 'Sonopress USA', 'discogs_notes': 'Jewel case'}
+                  'releasecountry': 'US', 'date': '2003', 'Discogs_Release_ID': '7304432',
+                  'Discogs_Pressed_By': 'Sonopress USA', 'Discogs_Release_Notes': 'Jewel case'}
         self.assertEqual(sorted(dm.album_wide_only(fields)),
-                         ['discogs_master_id', 'discogs_style', 'genre', 'originalyear', 'performer:bass'])
+                         ['Discogs_Master_ID', 'Discogs_Style', 'genre', 'originalyear', 'performer:bass'])
 
 
     def test_credits_and_the_albums_companies_are_the_albums(self):
-        fields = {'discogs_credit_artwork': ['Jane Doe'], 'discogs_credit_lacquer_cut_by': ['RRS'],
-                  'discogs_company_copyright': ['Every Shade Of Music, LLC'],
-                  'discogs_company_phonographic_copyright': ['Every Shade Of Music, LLC'],
-                  'discogs_company_recorded_at': ['Sound City'],
-                  'discogs_company_distributed_by': ['UMG Commercial Services'],
-                  'discogs_company_licensed_to': ['Verve Label Group'],
-                  'discogs_company_mastered_at': ['Sterling Sound'],
-                  'discogs_identifier_matrix_runout': ['602475465928-A RE2'],
-                  'discogs_community_have': '78', 'discogs_uri': 'https://www.discogs.com/release/1'}
+        fields = {'Discogs_Artwork_By': ['Jane Doe'], 'Discogs_Lacquer_Cut_By': ['RRS'],
+                  'Discogs_Copyright': ['Every Shade Of Music, LLC'],
+                  'Discogs_Phonographic_Copyright': ['Every Shade Of Music, LLC'],
+                  'Discogs_Recorded_At': ['Sound City'],
+                  'Discogs_Distributed_By': ['UMG Commercial Services'],
+                  'Discogs_Licensed_To': ['Verve Label Group'],
+                  'Discogs_Mastered_At': ['Sterling Sound'],
+                  'Discogs_Identifier_Matrix_Runout': ['602475465928-A RE2'],
+                  'Discogs_Have': '78', 'Discogs_URI': 'https://www.discogs.com/release/1'}
         self.assertEqual(sorted(dm.album_wide_only(fields)),
-                         ['discogs_company_copyright', 'discogs_company_mastered_at',
-                          'discogs_company_phonographic_copyright', 'discogs_company_recorded_at',
-                          'discogs_credit_artwork', 'discogs_credit_lacquer_cut_by'])
+                         sorted(['Discogs_Copyright', 'Discogs_Mastered_At',
+                                 'Discogs_Phonographic_Copyright', 'Discogs_Recorded_At',
+                                 'Discogs_Artwork_By', 'Discogs_Lacquer_Cut_By']))
 
     def test_pooled_from_every_release_of_the_album(self):
         # The Head And The Heart - Aperture: the picked Canadian LP lists one genre, no style,
         # no copyright; the other releases of its master do
-        ca = {'genre': ['Folk, World, & Country'], 'discogs_master_id': '3840351',
+        ca = {'genre': ['Folk, World, & Country'], 'Discogs_Master_ID': '3840351',
               'albumartistsort': 'Head And The Heart, The', 'originaldate': '2025-05-09'}
-        us = {'originaldate': '2025-05-02', 'genre': ['Folk, World, & Country'], 'discogs_style': ['Folk'],
-              'discogs_company_copyright': ['Every Shade Of Music, LLC'], 'discogs_master_id': '3840351'}
-        signed = {'genre': ['Rock', 'Pop', 'Folk, World, & Country'], 'discogs_master_id': '3840351'}
+        us = {'originaldate': '2025-05-02', 'genre': ['Folk, World, & Country'], 'Discogs_Style': ['Folk'],
+              'Discogs_Copyright': ['Every Shade Of Music, LLC'], 'Discogs_Master_ID': '3840351'}
+        signed = {'genre': ['Rock', 'Pop', 'Folk, World, & Country'], 'Discogs_Master_ID': '3840351'}
         out = dm.pool_album_wide([ca, us, signed])
         self.assertEqual(out['genre'], ['Folk, World, & Country', 'Rock', 'Pop'])
-        self.assertEqual(out['discogs_style'], ['Folk'])
-        self.assertEqual(out['discogs_company_copyright'], ['Every Shade Of Music, LLC'])
-        self.assertEqual(out['discogs_master_id'], '3840351')
+        self.assertEqual(out['Discogs_Style'], ['Folk'])
+        self.assertEqual(out['Discogs_Copyright'], ['Every Shade Of Music, LLC'])
+        self.assertEqual(out['Discogs_Master_ID'], '3840351')
         self.assertEqual(out['albumartistsort'], 'Head And The Heart, The')
         self.assertEqual(out['originaldate'], '2025-05-02')     # (the album's first release)
 
     def test_genres_and_styles_the_masters_when_it_lists_them(self):
         # Lord Huron - The Cosmic Selector Vol. 1: the cassette's stray genres stay out
-        cd = {'genre': ['Rock'], 'discogs_style': ['Indie Rock'], 'producer': ['Ben Schneider']}
+        cd = {'genre': ['Rock'], 'Discogs_Style': ['Indie Rock'], 'producer': ['Ben Schneider']}
         tape = {'genre': ['Jazz', 'Rock', 'Funk / Soul'], 'mixer': ['Lars Stalfors']}
         out = dm.pool_album_wide([cd, tape], {'genres': ['Rock'], 'styles': ['Indie Rock']})
-        self.assertEqual((out['genre'], out['discogs_style']), (['Rock'], ['Indie Rock']))
+        self.assertEqual((out['genre'], out['Discogs_Style']), (['Rock'], ['Indie Rock']))
         self.assertEqual((out['producer'], out['mixer']), (['Ben Schneider'], ['Lars Stalfors']))
         # a master with no style: the releases' (The Head And The Heart - Aperture: "Folk")
-        out = dm.pool_album_wide([cd, {'discogs_style': ['Folk']}], {'genres': ['Folk, World, & Country']})
-        self.assertEqual((out['genre'], out['discogs_style']), (['Folk, World, & Country'], ['Indie Rock', 'Folk']))
+        out = dm.pool_album_wide([cd, {'Discogs_Style': ['Folk']}], {'genres': ['Folk, World, & Country']})
+        self.assertEqual((out['genre'], out['Discogs_Style']), (['Folk, World, & Country'], ['Indie Rock', 'Folk']))
 
     def test_only_the_releases_of_the_picks_master(self):
         rel = {1: {'id': 1, 'master_id': 9, 'genres': ['Folk, World, & Country']},
@@ -169,7 +169,8 @@ class AlbumWide(unittest.TestCase):
         scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': c, 'artist_sim': 1.0, 'title_sim': 1.0}
                   for i, c in ((1, 100), (2, 74), (3, 90))]
         got = dd.album_releases({'scored': scored}, Http(), dm)
-        self.assertEqual([sorted(f) for f in got], [['discogs_master_id', 'genre'], ['discogs_master_id', 'discogs_style']])
+        self.assertEqual([sorted(f) for f in got], [['Discogs_Genre', 'Discogs_Master_ID', 'Discogs_Master_URL', 'genre'],
+                          ['Discogs_Master_ID', 'Discogs_Master_URL', 'Discogs_Style']])
 
 
 
@@ -297,7 +298,7 @@ class PoolAllVersions(unittest.TestCase):
         scored = [{'cand': {'id': i}, 'tracks_ok': True, 'confidence': 90, 'artist_sim': 1.0, 'title_sim': 1.0}
                   for i in (1, 2)]
         out = dm.pool_album_wide(dd.album_releases({'scored': scored, 'copy_titles': ['a', 'b', 'c']}, Http(), dm))
-        self.assertEqual(out['discogs_credit_liner_notes'], ['Liner Writer'])
+        self.assertEqual(out['Discogs_Credit_Liner_Notes'], ['Liner Writer'])
         self.assertNotIn('producer', out)               # (9 tracks: not your files)
 
     def test_a_version_with_fewer_or_more_tracks_of_the_album_is_pooled(self):
@@ -351,10 +352,10 @@ class EditionCredits(unittest.TestCase):
         out = dm.pool_album_wide(dd.album_releases({'scored': scored}, Http(), dm, 'cd'))
         self.assertEqual(sorted(out['engineer']), ['Bob Ludwig'])
         self.assertEqual(out['producer'], ['Al Producer'])
-        self.assertEqual(out['discogs_credit_liner_notes'], ['Liner Writer'])
-        self.assertEqual(out['discogs_company_phonographic_copyright'], ['EMI'])
-        self.assertNotIn('discogs_credit_lacquer_cut_by', out)
-        self.assertNotIn('discogs_company_remastered_at', out)
+        self.assertEqual(out['Discogs_Credit_Liner_Notes'], ['Liner Writer'])
+        self.assertEqual(out['Discogs_Phonographic_Copyright'], ['EMI'])
+        self.assertNotIn('Discogs_Credit_Lacquer_Cut_By', out)
+        self.assertNotIn('Discogs_Remastered_At', out)
 
 
 class MusicBrainzOriginal(unittest.TestCase):
@@ -430,9 +431,9 @@ class CreditRoles(unittest.TestCase):
                          ['performer:drums', 'performer:lead vocals', 'performer:programmed by', 'performer:strings'])
         self.assertEqual(got['producer'], ['Ann Exec'])
         self.assertEqual(got['writer'], ['Ben Schneider'])
-        self.assertIn('discogs_credit_management', got)
-        self.assertIn('discogs_credit_product_manager', got)
-        self.assertIn('discogs_credit_cover', got)
+        self.assertIn('Discogs_Credit_Management', got)
+        self.assertIn('Discogs_Credit_Product_Manager', got)
+        self.assertIn('Discogs_Artwork_By', got)          # a Cover credit is artwork, as in the plugin
 
 
 if __name__ == '__main__':

@@ -32,13 +32,14 @@ class Media(unittest.TestCase):
         f = dm.extract_discogs_fields({'id': 1, 'title': 'Ship', 'formats': [
             {'name': 'CD', 'qty': '1', 'descriptions': ['Album']}]})
         self.assertEqual(f['media'], 'CD')
-        self.assertEqual(f['discogs_format_descriptions'], ['Album'])
+        self.assertEqual(f['Discogs_Format_Descriptions'], ['Album'])
 
     def test_the_edition_still_named(self):
-        m = {'media': ['CD'], 'discogs_format_descriptions': ['Album', 'Deluxe Edition'],
-             'date': ['2020'], 'originalyear': ['1990']}
-        self.assertIn('Deluxe Edition', dc.edition_tags(m)['media'][0])
-        self.assertEqual(dc.edition_of(m, 'edition_year'), '2020 Deluxe Edition')
+        for name in ('discogs_format_descriptions', 'Discogs_Format_Descriptions'):   # a loaded FLAC / this session
+            m = {'media': ['CD'], name: ['Album', 'Deluxe Edition'],
+                 'date': ['2020'], 'originalyear': ['1990']}
+            self.assertIn('Deluxe Edition', dc.edition_tags(m)['media'][0], name)
+            self.assertEqual(dc.edition_of(m, 'edition_year'), '2020 Deluxe Edition', name)
 
 
 class Barcodes(unittest.TestCase):

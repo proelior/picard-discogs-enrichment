@@ -45,7 +45,9 @@ every track's length fits your files. See [Web sources](#web-sources).
 **Box sets.** Maps the discs Picard has onto the discs Discogs lists, with a
 confidence score per pairing and manual override.
 
-**Cover art** — front, front and back, or every image.
+**Cover art** — front, front and back, or every image. Or, with *Save artwork in
+Artwork/CAA and Artwork/Discogs* ticked (the default), every image from both
+sources in folders beside your files (see [Artwork folders](#artwork-folders)).
 
 **A troubleshooting log**, switchable between basic and detailed,
 size-capped, and saved from the settings page.
@@ -681,6 +683,39 @@ it may be unreachable; it is then skipped and the troubleshooting log says so.
 
 ---
 
+## Artwork folders
+
+Tick **Save artwork in Artwork/CAA and Artwork/Discogs beside the files** in the
+plugin settings and every album gets, beside its audio files:
+
+```
+Artwork/CAA/AFC Botswana - 1995 - The Cynical E.P. - front.jpg      every Cover Art Archive image
+Artwork/CAA/AFC Botswana - 1995 - The Cynical E.P. - back.jpg      (named by their types)
+Artwork/Discogs/AFC Botswana - 1995 - The Cynical E.P. - cover.jpg     Discogs' primary image
+Artwork/Discogs/AFC Botswana - 1995 - The Cynical E.P. - image 001.jpg  the other Discogs images
+cover.jpg                                                          the album's cover
+```
+
+* The names are *album artist - year - album*, from the tags Picard **saved** (the
+  year from the original date, else the date), so they always agree with the files.
+  A collaboration's names are joined with " & ".
+* `cover.jpg` is the Cover Art Archive's front image, else Discogs' primary image
+  (untick *fallback* in the config to skip that), else the first Cover Art Archive
+  image. An existing `cover.jpg` is never replaced, nor is any other file.
+* **Embed the front cover in each saved file** puts that same image in the file
+  (FLAC, MP3, M4A/MP4, WAV), replacing the cover Picard wrote.
+* Downloads run in the background while the album loads (the Cover Art Archive) and
+  once its Discogs release is known; nothing is written to your album folder until
+  Picard has saved a file. Images are staged in `~/.cache/discogs-enrichment/artwork`
+  and cleared after 7 days unused. A Discogs token is needed for Discogs' images.
+* Files in `Disc 1` / `CD 2` folders share their album's one `Artwork` folder.
+* While this is on, Discogs is **not** also a Picard cover art source (that would add
+  the same images twice). Untick it to go back to Picard's own cover art handling.
+* Hidden settings in Picard's config file for this plugin: `artwork_max_images`
+  (default 50, the primary image included) and `artwork_discogs_fallback`.
+
+---
+
 ## Troubleshooting
 
 **"Failed to update the plugin … has uncommitted changes".** Files in the
@@ -766,6 +801,7 @@ tools/library_check.py   what the plugin reads and decides, over a music folder
 discogs_client.py        Discogs API over Picard's web service
 discogs_*_dialog.py      release picker, search, disc mapping, preview
 discogs_coverart.py      cover art provider
+discogs_artwork.py       artwork folders: Artwork/CAA, Artwork/Discogs, cover.jpg, embedded front cover
 discogs_logging.py       size-capped troubleshooting log
 ```
 
