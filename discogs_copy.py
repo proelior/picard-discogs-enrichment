@@ -218,13 +218,24 @@ def parse_map(text: str) -> dict:
 
 
 # ---- the pure rules --------------------------------------------------------------------------
+# TagMender's logic reads these two under their lower-case names (tm_editions), so the dict this module
+# builds keeps them; Picard's metadata holds them as Discogs_Title_Case (lower-cased when a FLAC is loaded)
+_PLUGIN_TAG_NAMES = {'discogs_format_descriptions': 'Discogs_Format_Descriptions', 'discogs_series': 'Discogs_Series'}
+
+
 def _get(m, key) -> list[str]:
-    try:
-        values = m.getall(key)
-    except AttributeError:
-        values = m.get(key) or []
-        values = values if isinstance(values, list) else [values]
-    return [str(v) for v in values if str(v).strip()]
+    for name in (key, _PLUGIN_TAG_NAMES.get(key)):
+        if not name:
+            continue
+        try:
+            values = m.getall(name)
+        except AttributeError:
+            values = m.get(name) or []
+            values = values if isinstance(values, list) else [values]
+        values = [str(v) for v in values if str(v).strip()]
+        if values:
+            return values
+    return []
 
 
 def edition_tags(m, hd: bool = False, audiophile: bool = True) -> dict:

@@ -73,9 +73,9 @@ class CRD1_ScopedCredits(unittest.TestCase):
                'tracklist': [tr('CD1-1', 'One'), tr('CD1-2', 'Two'), tr('DVD1-1', 'Film')],
                'extraartists': [credit('Jacques Bourton', 'Film Director')]}
         self.assertEqual(dm.video_disc_of_role('Film Director'), 'video')
-        self.assertNotIn('discogs_credit_film_director', dm.extract_discogs_fields(rel))
+        self.assertNotIn('Discogs_Credit_Film_Director', dm.extract_discogs_fields(rel))
         tags = track_tags(rel)
-        self.assertEqual([bool(t.get('discogs_credit_film_director')) for t in tags], [False, False, True])
+        self.assertEqual([bool(t.get('Discogs_Credit_Film_Director')) for t in tags], [False, False, True])
 
 
 class BOOT1_Bootleg(unittest.TestCase):

@@ -15,7 +15,7 @@ class Manifest(unittest.TestCase):
 
     def test_user_agent_names_the_version(self):
         m = tomllib.loads((ROOT / 'MANIFEST.toml').read_text())
-        self.assertIn(f'PicardDiscogsEnrichment/{m["version"]} ', (ROOT / 'discogs_client.py').read_text())
+        self.assertIn(f'DiscogsMetadataEnhancer/{m["version"]} ', (ROOT / 'discogs_client.py').read_text())
 
 
 if __name__ == '__main__':

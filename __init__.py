@@ -112,6 +112,7 @@ from .discogs_copy import _folder as _album_folder_of, mark_pressing, settle_mar
 from .discogs_kind import copy_kind, kind_against
 from . import discogs_activity as activity
 from . import discogs_busy_ui as busy_ui
+from . import discogs_artwork as artwork
 from .discogs_ocr_bridge import OcrBridge, embedded_dir, partial_message, unavailable_message
 from . import discogs_mapping as _dm
 from . import discogs_mb_credits as mb_credits
@@ -627,6 +628,66 @@ def apply_to_late_file(api, track, file) -> None:
             log.debug('Discogs Enrichment: TagMender mark for a late file failed', exc_info=True)
 
 
+def _artwork_cache() -> str:
+    # same location as the plugin's own staging folder
+    return os.path.join(os.path.expanduser('~/.config/MusicBrainz/Picard'), 'discogs_artwork_cache')
+
+
+def _artwork_log(message: str) -> None:
+    log.info('Discogs Enrichment: %s', message)
+
+
+def _artwork_agent() -> str:
+    from .discogs_client import USER_AGENT
+    return USER_AGENT
+
+
+def artwork_album_processor(api, album, metadata, release) -> None:
+    """Every album, with or without a Discogs match: start fetching its Cover Art Archive images."""
+    try:
+        if not settings['artwork_folders'] or not getattr(album, 'id', None):
+            return
+        root = artwork.cache_root(_artwork_cache(), album.id)
+        artwork.start_caa(root, album.id, _artwork_agent(), logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the artwork download could not start', exc_info=True)
+
+
+def _stage_discogs_artwork(mb_release_id, release_data) -> None:
+    """The Discogs release is known: fetch its images (the first is the primary one)."""
+    try:
+        if not settings['artwork_folders'] or not mb_release_id or not release_data:
+            return
+        uris = [img.get('uri') for img in (release_data.get('images') or []) if isinstance(img, dict)]
+        if not uris or not settings['token']:
+            return
+        root = artwork.cache_root(_artwork_cache(), mb_release_id)
+        artwork.start_discogs(root, release_data.get('id'), uris, settings['token'], _artwork_agent(),
+                              max_images=settings['artwork_max_images'] or 50, logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the Discogs artwork download could not start', exc_info=True)
+
+
+def artwork_after_save(api, file) -> None:
+    """After a save: embed the front cover in the saved file and copy the staged artwork beside it."""
+    try:
+        if not settings['artwork_folders']:
+            return
+        meta = file.metadata
+        mb_release_id = meta.get('musicbrainz_albumid')
+        if not getattr(file, 'filename', None) or not mb_release_id:
+            return
+        prefix = artwork.album_prefix(
+            meta.getall('albumartist') or meta.getall('artist'), meta.get('album'),
+            [meta.get('originaldate'), meta.get('originalyear'), meta.get('date')])
+        artwork.copy_after_save(
+            artwork.cache_root(_artwork_cache(), mb_release_id), file.filename, prefix,
+            embed=bool(settings['artwork_embed_front']),
+            discogs_fallback=bool(settings['artwork_discogs_fallback']), logger=_artwork_log)
+    except Exception:
+        log.warning('Discogs Enrichment: the artwork could not be copied after saving', exc_info=True)
+
+
 def save_lrc(api, file) -> None:
     """After a save: the track's time-synced lyrics as an .lrc beside it (when switched on)."""
     try:
@@ -811,7 +872,7 @@ def _settle_artist_credits(metadata, names_before: dict, supplied, op: str = 'id
         prefer_mb = (settings['merge_mode'] or MODE_COMBINE) != MODE_DISCOGS_ONLY
         # MusicBrainz IDs of the Discogs release's artists, looked up when the release
         # was fetched; lets a collaborator MusicBrainz's credit is missing be added.
-        discogs_artists = release_artists_for(metadata.get('discogs_release_id'))
+        discogs_artists = release_artists_for(_dm.get_tag_ci(metadata, 'Discogs_Release_ID'))
         changes = settle_artist_credits(metadata, names_before, supplied, prefer_mb, discogs_artists)
     except Exception:
         log.debug('Discogs Enrichment: could not settle artist credits', exc_info=True)
@@ -973,7 +1034,7 @@ def process_album(api, album, metadata, release) -> None:
         raw = extract_discogs_fields(release_data)
         fields = _shape_fields(raw)
         if not settings['import_notes']:
-            fields.pop('discogs_notes', None)
+            fields.pop('Discogs_Release_Notes', None)
         if state['wide']:
             # another pressing than yours: only what it tells of the album - and what every
             # pressing your copy proves equally agrees on (shared_pressing_keys)
@@ -1119,6 +1180,7 @@ def process_album(api, album, metadata, release) -> None:
                 log.error('Discogs Enrichment: copy marks failed to start', exc_info=True)
             log.info('Discogs Enrichment: applied fields %r to album %r (%d target(s))',
                      list(fields.keys()), album, len(targets))
+            _stage_discogs_artwork(getattr(album, 'id', None), release_data)
 
         master_id = release_data.get('master_id')
         if not master_id:
@@ -3302,8 +3364,11 @@ class _DiscogsSearchBase(BaseAction):
 
             fields = _shape_fields(extract_discogs_fields(release_data))
             if not settings['import_notes']:
-                fields.pop('discogs_notes', None)
+                fields.pop('Discogs_Release_Notes', None)
             mode = settings['merge_mode'] or MODE_COMBINE
+            # artwork for the first selected item's MusicBrainz release (staged now, copied when saved)
+            for _owner, _md in pairs[:1]:
+                _stage_discogs_artwork(_md.get('musicbrainz_albumid'), release_data)
 
             # Multi-disc handling: a Discogs box set is ONE release, but
             # Picard splits it up, and the order it lists things in need not
@@ -3583,7 +3648,7 @@ class _DiscogsSearchBase(BaseAction):
         for owner, _md in pairs:
             try:
                 owning = _album_owning(owner)
-                mark_you_chose(owning, fields.get('discogs_release_id'))
+                mark_you_chose(owning, fields.get('Discogs_Release_ID'))
                 if owning is not None and all(owning is not a for a in chosen_albums):
                     chosen_albums.append(owning)
             except Exception:
@@ -3951,6 +4016,7 @@ def enable(api) -> None:
         log.warning('Discogs Enrichment: %s', warning)
     api.register_track_metadata_processor(english_track_names, priority=90)
     api.register_album_metadata_processor(process_album)
+    api.register_album_metadata_processor(artwork_album_processor)
     # Closes the race between the asynchronous Discogs reply and Picard
     # linking files to tracks; see apply_to_late_file().
     api.register_file_post_addition_to_track_processor(apply_to_late_file)
@@ -3958,6 +4024,8 @@ def enable(api) -> None:
     # never filed as a standalone recording (discogs_lone)
     api.register_file_post_load_processor(drop_lone_recording)
     api.register_file_post_save_processor(save_lrc)
+    api.register_file_post_save_processor(artwork_after_save)
+    artwork.prune_cache(_artwork_cache(), 7, _artwork_log)
     # one TAGMENDER per file, never two that disagree (discogs_copy.settle_mark)
     api.register_file_pre_save_processor(settle_mark_before_save)
     api.register_options_page(DiscogsOptionsPage)

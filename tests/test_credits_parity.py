@@ -31,6 +31,23 @@ except Exception:
     _relations_to_metadata = None
 
 
+_JOBS = {"discogs_credit_design": "Discogs_Artwork_By", "discogs_credit_photography": "Discogs_Photography_By",
+         "discogs_credit_lacquer_cut": "Discogs_Lacquer_Cut_By"}
+
+
+def _plugin_name(k):
+    """TagMender's lower-case Discogs tag name -> the name this fork writes."""
+    if k in _JOBS:
+        return _JOBS[k]
+    if k.startswith("discogs_credit_"):
+        return dm.plugin_tag("credit_" + k[len("discogs_credit_"):])
+    if k.startswith("discogs_company_"):
+        return dm.plugin_tag(k[len("discogs_company_"):])
+    if k.startswith("discogs_identifier_"):
+        return dm.plugin_tag("identifier_" + k[len("discogs_identifier_"):])
+    return k
+
+
 def load(name):
     return json.loads((DATA / name).read_text(encoding="utf-8"))
 
@@ -39,7 +56,8 @@ def discogs_tags(release, mapping):
     """As TagMender's test: each track's credit, company and identifier tags."""
     def keep(k):
         return mapping.credits_map.is_credit_tag(k) or k.startswith(("discogs_company_", "discogs_identifier_")) \
-            or k == "barcode"
+            or mapping.is_company_tag(k) or mapping.is_job_credit_tag(k) \
+            or mapping.tag_startswith(k, "discogs_identifier_") or k == "barcode"
     album = {k: (list(v) if isinstance(v, list) else [v]) for k, v in mapping.extract_discogs_fields(release).items()
              if keep(k)}
     scope = mapping.track_credit_scope(release)
@@ -56,7 +74,10 @@ class Parity(unittest.TestCase):
         self.assertEqual(cm.mb_track_credits(load("mb_release.json")), load("expected.json")["musicbrainz"])
 
     def test_discogs_release_gives_tagmenders_tags(self):
-        self.assertEqual(discogs_tags(load("discogs_release.json"), dm), load("expected.json")["discogs"])
+        # The standard tags (producer, performer:*, ...) are TagMender's exactly. The three families this fork
+        # writes under the author's own plugin names (see tests/test_plugin_tag_names.py) are compared renamed.
+        self.assertEqual(discogs_tags(load("discogs_release.json"), dm),
+                         [{_plugin_name(k): v for k, v in t.items()} for t in load("expected.json")["discogs"]])
 
     def test_extras_are_what_picard_leaves_out(self):
         rel = load("mb_release.json")
