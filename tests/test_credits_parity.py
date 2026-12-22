@@ -54,7 +54,12 @@ def load(name):
 
 def discogs_tags(release, mapping):
     """As TagMender's test: each track's credit, company and identifier tags."""
+    # (the credit tags only this fork writes, Discogs_Producer and so on, are not TagMender's)
+    plugin_only = {tag for _k, tag in mapping.PLUGIN_CREDIT_TAGS} - set(_JOBS.values())
+
     def keep(k):
+        if k in plugin_only:
+            return False
         return mapping.credits_map.is_credit_tag(k) or k.startswith(("discogs_company_", "discogs_identifier_")) \
             or mapping.is_company_tag(k) or mapping.is_job_credit_tag(k) \
             or mapping.tag_startswith(k, "discogs_identifier_") or k == "barcode"

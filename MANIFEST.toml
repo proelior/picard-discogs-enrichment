@@ -2,14 +2,14 @@ uuid = "dd789f69-332f-498a-af94-d8e3273cc435"
 name = "Discogs Enrichment"
 description = "Tag from Discogs alongside or instead of MusicBrainz, with a release picker, box-set disc mapping and cover art."
 api = ["3.0"]
-version = "0.17.36"
+version = "0.17.37"
 authors = ["herculepirate"]
-maintainers = ["herculepirate"]
+maintainers = ["herculepirate", "proelior"]
 license = "GPL-2.0-or-later"
 license_url = "https://www.gnu.org/licenses/gpl-2.0.html"
 categories = ["metadata", "coverart"]
-homepage = "https://github.com/herculepirate/picard-discogs-enrichment"
-report_bugs_to = "https://github.com/herculepirate/picard-discogs-enrichment/issues"
+homepage = "https://github.com/proelior/picard-discogs-enrichment"
+report_bugs_to = "https://github.com/proelior/picard-discogs-enrichment/issues"
 long_description = """
 Adds Discogs as a metadata source next to MusicBrainz, for the releases
 MusicBrainz covers thinly — specific pressings, small labels, reissues and

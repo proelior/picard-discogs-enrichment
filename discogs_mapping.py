@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import urllib.parse
 from typing import Any
 
 try:                                   # inside Picard: part of the plugin package
@@ -123,7 +124,17 @@ def is_company_tag(name) -> bool:
     return low in _COMPANY_TAGS or low.startswith('discogs_company_')
 
 
-_JOB_CREDIT_TAGS = frozenset({'discogs_artwork_by', 'discogs_photography_by', 'discogs_lacquer_cut_by'})
+# The credit tags the author's plugin writes (key -> tag), release level, names joined with "; "
+PLUGIN_CREDIT_TAGS = (
+    ('producer', 'Discogs_Producer'), ('mixer', 'Discogs_Mixer'), ('remixer', 'Discogs_Remixer'),
+    ('engineer', 'Discogs_Engineer'), ('writer', 'Discogs_Writer'), ('mastered_by', 'Discogs_Mastered_By'),
+    ('arranged_by', 'Discogs_Arranged_By'), ('artwork_by', 'Discogs_Artwork_By'),
+    ('lyricist', 'Discogs_Lyricist'), ('composer', 'Discogs_Composer'), ('vocals', 'Discogs_Vocals'),
+    ('featuring', 'Discogs_Featuring'), ('dj_mix', 'Discogs_DJ_Mix'), ('compiled_by', 'Discogs_Compiled_By'),
+    ('recorded_by', 'Discogs_Recorded_By'), ('photography_by', 'Discogs_Photography_By'),
+    ('lacquer_cut_by', 'Discogs_Lacquer_Cut_By'),
+)
+_JOB_CREDIT_TAGS = frozenset(tag.lower() for _key, tag in PLUGIN_CREDIT_TAGS)
 
 
 def is_job_credit_tag(name) -> bool:
@@ -1362,6 +1373,167 @@ def discogs_album_artist(artists) -> str:
     return 'Various Artists' if text.strip().lower() in ('various', 'various artists') else text
 
 
+# ---- match state, as the author's plugin writes it
+NO_MATCH_STATE = {'Discogs_Status': 'MISSING_MB_DISCOGS_LINK', 'Discogs_Match_Source': 'NONE'}
+
+
+def match_state(release_id, linked_id) -> dict[str, str]:
+    """A Discogs release was found: LINKED, and where it came from. MUSICBRAINZ_LINK = MusicBrainz names this
+    very release; SEARCH_FALLBACK = the plugin found it itself (worth a second look)."""
+    same = bool(linked_id) and str(release_id) == str(linked_id)
+    return {'Discogs_Status': 'LINKED',
+            'Discogs_Match_Source': 'MUSICBRAINZ_LINK' if same else 'SEARCH_FALLBACK'}
+
+
+# ---- credits: the plugin's role table (order matters: "remix" before "mix")
+def _split_roles(role) -> list[str]:
+    """'Written-By, Producer' -> ['written-by', 'producer']; commas inside [brackets] are kept."""
+    parts = re.split(r',(?![^\[]*\])', str(role or ''))
+    return [p.strip().lower() for p in parts if p.strip()]
+
+
+def plugin_credit_key(role: str):
+    """One lower-cased Discogs role -> the plugin's credit key, or None."""
+    if 'remix' in role:
+        return 'remixer'
+    if 'dj mix' in role:
+        return 'dj_mix'
+    if 'mixed by' in role or 'mixer' in role or role == 'mix':
+        return 'mixer'
+    if 'producer' in role:
+        return 'producer'
+    if 'engineer' in role:
+        return 'engineer'
+    if 'lyric' in role:
+        return 'lyricist'
+    if 'composed by' in role or 'composer' in role or 'music by' in role:
+        return 'composer'
+    if 'writer' in role or 'written-by' in role or 'written by' in role:
+        return 'writer'
+    if 'featuring' in role:
+        return 'featuring'
+    if 'vocal' in role:
+        return 'vocals'
+    if 'compiled by' in role:
+        return 'compiled_by'
+    if 'recorded by' in role:
+        return 'recorded_by'
+    if 'photograph' in role:
+        return 'photography_by'
+    if 'lacquer cut' in role:
+        return 'lacquer_cut_by'
+    if 'mastered by' in role:
+        return 'mastered_by'
+    if 'arranged by' in role:
+        return 'arranged_by'
+    if 'sound' in role:
+        return None                  # "Sound Designer" etc. is not artwork
+    if any(k in role for k in ('artwork', 'design', 'illustrat', 'art direction', 'cover')):
+        return 'artwork_by'
+    return None
+
+
+def extract_plugin_credits(release: dict[str, Any]) -> dict[str, str]:
+    """Release-level credits as Discogs_Producer, Discogs_Remixer, ...: Discogs' own names (the "(2)" kept),
+    every credit of the release including those limited to some tracks, joined with "; "."""
+    by_key: dict[str, list[str]] = {}
+    for ea in release.get('extraartists') or []:
+        name = re.sub(r'\s+', ' ', str(ea.get('name') or '')).strip()
+        if not name:
+            continue
+        for role in _split_roles(ea.get('role')):
+            key = plugin_credit_key(role)
+            if key and name not in by_key.setdefault(key, []):
+                by_key[key].append(name)
+    return {tag: '; '.join(by_key[key]) for key, tag in PLUGIN_CREDIT_TAGS if by_key.get(key)}
+
+
+# ---- the streaming and store links MusicBrainz lists for the release
+_STREAMING_SERVICES = (
+    ('bandcamp', ('bandcamp.com',), 'Bandcamp_URL'),
+    ('beatport', ('beatport.com',), 'Beatport_URL'),
+    ('apple_music', ('music.apple.com', 'itunes.apple.com'), 'AppleMusic_URL'),
+    ('spotify', ('spotify.com',), 'Spotify_URL'),
+    ('soundcloud', ('soundcloud.com',), 'SoundCloud_URL'),
+    ('qobuz', ('qobuz.com',), 'Qobuz_URL'),
+    ('hdtracks', ('hdtracks.com',), 'HDtracks_URL'),
+    ('7digital', ('7digital.com',), '7digital_URL'),
+    ('ponomusic', ('ponomusic.com',), 'PonoMusic_URL'),
+    ('deezer', ('deezer.com',), 'Deezer_URL'),
+    ('tidal', ('tidal.com',), 'Tidal_URL'),
+    ('youtube_music', ('music.youtube.com',), 'YouTubeMusic_URL'),
+    ('juno_download', ('junodownload.com',), 'JunoDownload_URL'),
+    ('traxsource', ('traxsource.com',), 'Traxsource_URL'),
+    ('boomkat', ('boomkat.com',), 'Boomkat_URL'),
+)
+
+
+def _streaming_tag_for_url(url: str):
+    """MusicBrainz types these links generically ("streaming", "purchase for download"), never by service,
+    so the service is recognised by the link's domain alone (as in the author's plugin)."""
+    try:
+        host = (urllib.parse.urlparse(url or '').hostname or '').lower()
+    except ValueError:
+        return None
+    if not host:
+        return None
+    for _service, hosts, tag in _STREAMING_SERVICES:
+        if any(host == h or host.endswith('.' + h) for h in hosts):
+            return tag
+    if re.search(r'(^|\.)amazon\.[a-z.]+$', host):
+        return 'Amazon_URL'
+    return None
+
+
+def streaming_links(release_node) -> dict[str, str]:
+    """Bandcamp_URL, Spotify_URL, ... from the url-rels Picard fetched; the first link of a service wins."""
+    out: dict[str, str] = {}
+    if not isinstance(release_node, dict):
+        return out
+    for relation in release_node.get('relations') or []:
+        resource = ((relation.get('url') or {}).get('resource') or '') if isinstance(relation, dict) else ''
+        tag = _streaming_tag_for_url(resource)
+        if tag and tag not in out:
+            out[tag] = resource
+    return out
+
+
+# ---- no (usable) Discogs data: what the files already carry of the album
+PREFERRED_FILE_TAGS = ('Discogs_Album_Artist', 'Discogs_Artist_ID', 'Discogs_Master_ID', 'Discogs_Genre', 'Discogs_Style')
+
+
+def preferred_tags_from_files(sources) -> dict[str, Any]:
+    """The album artist, artist/master IDs, genre and style the files already carry, for the new load to keep
+    (a loaded FLAC gives its tag names lower-cased, so names are compared in lower case)."""
+    found: dict[str, list[str]] = {}
+    for src in sources or ():
+        lower = {str(k).lower(): k for k in src.keys()}
+        for tag in PREFERRED_FILE_TAGS + ('style',):
+            if tag.lower() in found:
+                continue
+            key = lower.get(tag.lower())
+            vals = [str(v) for v in src.getall(key) if str(v).strip()] if key else []
+            if vals:
+                found[tag.lower()] = vals
+    out: dict[str, Any] = {}
+    for tag in PREFERRED_FILE_TAGS:
+        vals = found.get(tag.lower())
+        if not vals:
+            continue
+        if tag == 'Discogs_Album_Artist':
+            out[tag] = discogs_album_artist([{'name': vals[0]}])
+        elif tag == 'Discogs_Style':
+            out[tag] = vals                                  # the fork writes it multi-valued: keep them all
+        else:
+            out[tag] = vals[0]
+    if 'discogs_genre' in found:
+        out['genre'] = [g.strip() for g in found['discogs_genre'][0].split(';') if g.strip()]
+    styles = found.get('style') or [s.strip() for v in found.get('discogs_style', ()) for s in v.split(';') if s.strip()]
+    if styles:
+        out['style'] = list(styles)
+    return out
+
+
 def extract_plugin_extras(release: dict[str, Any]) -> dict[str, str | list[str]]:
     """The tags the plugin writes beside what the fork already did (names as in the plugin)."""
     out: dict[str, str | list[str]] = {}
@@ -1401,6 +1573,7 @@ def extract_plugin_extras(release: dict[str, Any]) -> dict[str, str | list[str]]
         out['Discogs_Format'] = '; '.join(formats)
     if names:
         out['Discogs_Format_Name'] = '; '.join(names)
+    out.update(extract_plugin_credits(release))
     return out
 
 
@@ -1553,7 +1726,9 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
         # Discogs 'Accepted'/'Draft' is a database-moderation status, not
         # MusicBrainz's official/promotion/bootleg releasestatus — keep it
         # under its own name rather than colliding with a different concept.
-        out['discogs_status'] = str(status).strip()
+        # ("Accepted" is nearly every release, so it says nothing; the plugin's own Discogs_Status is the match state)
+        if str(status).strip().casefold() != 'accepted':
+            out['Discogs_Release_Status'] = str(status).strip()
 
     # BOOT-1: a release Discogs lists as "Unofficial Release" (a format
     # description) is a bootleg - releasestatus as MusicBrainz writes it.

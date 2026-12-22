@@ -34,7 +34,7 @@ from picard.webservice import WSRequest
 
 DISCOGS_HOST = 'api.discogs.com'
 MUSICBRAINZ_HOST = 'musicbrainz.org'
-USER_AGENT = 'DiscogsMetadataEnhancer/0.17.36 (proelior@local.net)'
+USER_AGENT = 'DiscogsMetadataEnhancer/0.17.37 (proelior@local.net)'
 
 
 # Process-wide response cache. Tagging a box set, re-running a lookup, or

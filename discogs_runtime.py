@@ -57,6 +57,8 @@ DEFAULTS: dict[str, Any] = {
     'artwork_embed_front': True,
     'artwork_discogs_fallback': True,    # Discogs' primary image is the cover when the Cover Art Archive has no front
     'artwork_max_images': 50,            # most Discogs images saved per release, the primary one included
+    # Bandcamp_URL, Spotify_URL, ... (the streaming and store links MusicBrainz lists), whatever Discogs does
+    'streaming_links': True,
     'use_cache': True,
     # Write a collaboration as one artist name per MusicBrainz artist ID
     # ("Max Corbacho", "Bruno Sanfilippo") instead of Picard's joined credit,

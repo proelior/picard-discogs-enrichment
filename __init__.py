@@ -642,6 +642,51 @@ def _artwork_agent() -> str:
     return USER_AGENT
 
 
+def streaming_links_processor(api, album, metadata, release) -> None:
+    """Every album: the streaming and store links MusicBrainz lists (Bandcamp_URL, Spotify_URL, ...). They come
+    from the url-rels Picard already fetched, so there is no request of ours."""
+    try:
+        if not settings['streaming_links']:
+            return
+        for tag, url in _dm.streaming_links(release).items():
+            metadata[tag] = url
+    except Exception:
+        log.warning('Discogs Enrichment: the streaming links could not be read', exc_info=True)
+
+
+def _restore_preferred_tags(album, metadata, op=None) -> list:
+    """No Discogs data: the album artist, IDs, genre and style the files already carry go onto the new load
+    (album, tracks and files), so a reload does not lose them and rename the album's folder."""
+    try:
+        sources = [getattr(f, 'orig_metadata', None) or f.metadata for f in album.iterfiles()]
+        values = _dm.preferred_tags_from_files(sources)
+        if not values:
+            return []
+        for md, _key in _album_metadata_targets(album, metadata):
+            for tag, value in values.items():
+                md[tag] = value
+        if op is not None:
+            plugin_log.decision(op, 'no Discogs data: kept from the files\' own tags: ' + ', '.join(sorted(values)))
+        return sorted(values)
+    except Exception:
+        log.debug('Discogs Enrichment: the files\' own tags could not be kept', exc_info=True)
+        return []
+
+
+def _no_discogs_match(album, metadata, op=None) -> None:
+    """The look-up ended with no Discogs release for the album: say so, and keep what the files carry."""
+    try:
+        if not _album_is_alive(album):
+            return
+        for md, _key in _album_metadata_targets(album, metadata):
+            for tag, value in _dm.NO_MATCH_STATE.items():
+                md[tag] = value
+        _restore_preferred_tags(album, metadata, op)
+        _refresh_album_ui(album)
+    except Exception:
+        log.debug('Discogs Enrichment: the no-match state could not be written', exc_info=True)
+
+
 def artwork_album_processor(api, album, metadata, release) -> None:
     """Every album, with or without a Discogs match: start fetching its Cover Art Archive images."""
     try:
@@ -970,6 +1015,7 @@ def process_album(api, album, metadata, release) -> None:
     if not token:
         plugin_log.decision(op, 'no Discogs token configured \u2014 nothing can be fetched')
         log.debug('Discogs Enrichment: no token configured, skipping album %r', album)
+        _restore_preferred_tags(album, metadata, op)
         return
 
     client = DiscogsClient(album.tagger.webservice, token)
@@ -1070,6 +1116,7 @@ def process_album(api, album, metadata, release) -> None:
         if state.get('unproven') and not state.get('mb_proven'):
             # (the pressing is proven when your copy proves the MusicBrainz release: no mark then)
             fields['discogs_pressing'] = 'unproven'     # (found later by it; Search Discogs\u2026 chooses)
+        fields.update(_dm.match_state(release_data.get('id'), linked_id))     # Discogs_Status, Discogs_Match_Source
         # one album of several on the release ("Beginnings / Tomorrow", a two-on-one CD): only
         # the pressing is written, the album stays the one Picard matched
         part_of = holds_more_than_album(release_data, metadata.get('album') or '',
@@ -1213,6 +1260,7 @@ def process_album(api, album, metadata, release) -> None:
         """
         if not results:
             log.debug('Discogs Enrichment: no Discogs results for album %r', album)
+            _no_discogs_match(album, metadata, op)
             return
         ranked = rank_release_candidates(results, match_facts(_mb_match_facts(metadata), state['ev']))
         best_score, best = ranked[0]
@@ -1232,6 +1280,7 @@ def process_album(api, album, metadata, release) -> None:
                 '"Search Discogs..." to choose one yourself.',
                 album, best_score, threshold,
             )
+            _no_discogs_match(album, metadata, op)
             return
         resource_url = best.get('resource_url') or best.get('id')
         plugin_log.decision(op, f'chose Discogs release {best.get("id")} '
@@ -1245,6 +1294,7 @@ def process_album(api, album, metadata, release) -> None:
             if against:
                 plugin_log.decision(op, f'not Discogs release {best.get("id")}: {against} - no '
                                         f'Discogs pressing data for this album')
+                _no_discogs_match(album, metadata, op)
                 return
             _on_release_detail(release_data)
 
@@ -4017,6 +4067,7 @@ def enable(api) -> None:
     api.register_track_metadata_processor(english_track_names, priority=90)
     api.register_album_metadata_processor(process_album)
     api.register_album_metadata_processor(artwork_album_processor)
+    api.register_album_metadata_processor(streaming_links_processor)
     # Closes the race between the asynchronous Discogs reply and Picard
     # linking files to tracks; see apply_to_late_file().
     api.register_file_post_addition_to_track_processor(apply_to_late_file)
