@@ -182,5 +182,101 @@ class Hooks(unittest.TestCase):
         self.assertEqual(self.refreshed, [])
 
 
+class FakeClient:
+    def __init__(self, data):
+        self.data, self.asked = data, []
+
+    def get_artist(self, artist_id, handler):
+        self.asked.append(artist_id)
+        handler(self.data)
+
+
+@unittest.skipIf(PLUGIN is None, f'the plugin module cannot be loaded here: {LOAD_ERROR!r}')
+class ArtistDetails(unittest.TestCase):
+    DATA = {'realname': 'Real Name', 'aliases': [{'name': 'Alias'}], 'groups': [{'name': 'Group'}], 'members': []}
+
+    def setUp(self):
+        self.saved = {n: getattr(PLUGIN, n) for n in ('settings', '_album_is_alive', '_refresh_album_ui')}
+        self.refreshed = []
+        PLUGIN.settings = {'artist_details': True}
+        PLUGIN._album_is_alive = lambda album: True
+        PLUGIN._refresh_album_ui = lambda album: self.refreshed.append(album)
+        self.release = {'artists': [{'id': 77, 'name': 'Main Artist'}]}
+        PLUGIN._APPLIED_BY_ALBUM.clear()
+
+    def tearDown(self):
+        PLUGIN._APPLIED_BY_ALBUM.clear()
+        for name, value in self.saved.items():
+            setattr(PLUGIN, name, value)
+
+    def run_it(self, release=None, data=None, album=None):
+        album, md = album or FakeAlbum({}), FakeMeta()
+        client = FakeClient(self.DATA if data is None else data)
+        PLUGIN._fetch_artist_details(client, album, md, self.release if release is None else release)
+        return client, album, md
+
+    def test_the_details_reach_album_tracks_and_files(self):
+        client, album, md = self.run_it()
+        self.assertEqual(client.asked, ['77'])
+        for target in [md] + [t.metadata for t in album.tracks] + [f.metadata for f in album.files]:
+            self.assertEqual(target.getall('Discogs_Artist_Real_Name'), ['Real Name'])
+            self.assertEqual(target.getall('Discogs_Artist_Aliases'), ['Alias'])
+            self.assertEqual(target.getall('Discogs_Artist_Groups'), ['Group'])
+            self.assertEqual(target.getall('Discogs_Artist_Members'), [])
+        self.assertEqual(self.refreshed, [album])
+
+    def test_a_file_that_attaches_later_is_remembered(self):
+        import weakref
+        album = FakeAlbum({})
+        PLUGIN._APPLIED_BY_ALBUM[id(album)] = (weakref.ref(album), {'title': 'x'}, {}, 1)
+        self.run_it(album=album)
+        self.assertEqual(PLUGIN._APPLIED_BY_ALBUM[id(album)][1]['Discogs_Artist_Real_Name'], 'Real Name')
+
+    def test_various_artists_is_not_asked_about(self):
+        client, _album, md = self.run_it(release={'artists': [{'id': 194, 'name': 'Various'}]})
+        self.assertEqual((client.asked, dict(md)), ([], {}))
+
+    def test_no_artist_id_no_request(self):
+        for release in ({}, {'artists': []}, {'artists': [{'name': 'No Id'}]}, {'artists': ['junk']}):
+            client, _album, md = self.run_it(release=release)
+            self.assertEqual((client.asked, dict(md)), ([], {}), release)
+
+    def test_it_can_be_switched_off(self):
+        PLUGIN.settings = {'artist_details': False}
+        client, _album, md = self.run_it()
+        self.assertEqual((client.asked, dict(md)), ([], {}))
+
+    def test_a_failed_request_writes_nothing(self):
+        client, _album, md = self.run_it(data={})
+        self.assertEqual(dict(md), {})
+        self.assertEqual(self.refreshed, [])
+
+    def test_an_album_that_went_away_meanwhile_is_left_alone(self):
+        PLUGIN._album_is_alive = lambda album: False
+        _client, _album, md = self.run_it()
+        self.assertEqual(dict(md), {})
+
+
+@unittest.skipIf(PLUGIN is None, f'the plugin module cannot be loaded here: {LOAD_ERROR!r}')
+class OutputPreferences(unittest.TestCase):
+    """The plugin's own tags are not performers, companies, identifiers or marketplace data: no switch removes them."""
+    def test_shape_fields_keeps_them_with_every_switch_off(self):
+        saved = PLUGIN.settings
+        PLUGIN.settings = {'style_mode': '', 'marketplace': False, 'performers': False, 'companies': False,
+                           'identifiers': False, 'protected_tags': ''}
+        try:
+            fields = {'Discogs_Track_Position': 'A1', 'Discogs_Track_Artist': 'Guest (2)', 'Discogs_Track_Producer': 'P',
+                      'Discogs_Producer': 'P', 'Discogs_Artist_Real_Name': 'Real', 'Discogs_Status': 'LINKED',
+                      'Discogs_Pressed_By': 'Plant', 'performer:cello': 'C'}
+            kept = PLUGIN._shape_fields(fields)
+        finally:
+            PLUGIN.settings = saved
+        for name in ('Discogs_Track_Position', 'Discogs_Track_Artist', 'Discogs_Track_Producer', 'Discogs_Producer',
+                     'Discogs_Artist_Real_Name', 'Discogs_Status'):
+            self.assertIn(name, kept, name)
+        self.assertNotIn('Discogs_Pressed_By', kept)          # a company: its switch is off
+        self.assertNotIn('performer:cello', kept)             # a performer: its switch is off
+
+
 if __name__ == '__main__':
     unittest.main()

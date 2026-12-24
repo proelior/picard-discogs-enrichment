@@ -59,6 +59,8 @@ DEFAULTS: dict[str, Any] = {
     'artwork_max_images': 50,            # most Discogs images saved per release, the primary one included
     # Bandcamp_URL, Spotify_URL, ... (the streaming and store links MusicBrainz lists), whatever Discogs does
     'streaming_links': True,
+    # Discogs_Artist_Real_Name / _Aliases / _Groups / _Members: one more (cached) Discogs request per album artist
+    'artist_details': True,
     'use_cache': True,
     # Write a collaboration as one artist name per MusicBrainz artist ID
     # ("Max Corbacho", "Bruno Sanfilippo") instead of Picard's joined credit,

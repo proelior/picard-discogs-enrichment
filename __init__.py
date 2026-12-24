@@ -642,6 +642,45 @@ def _artwork_agent() -> str:
     return USER_AGENT
 
 
+_VARIOUS_ARTISTS_ID = '194'
+
+
+def _fetch_artist_details(client, album, metadata, release_data, op=None) -> None:
+    """The album artist's real name, aliases, groups and members: one request (kept a week by the response
+    cache), written to the album, its tracks and files when it arrives. 'Various' has none: not asked."""
+    try:
+        if not settings['artist_details']:
+            return
+        artists = release_data.get('artists') or []
+        first = artists[0] if artists and isinstance(artists[0], dict) else {}
+        artist_id = str(first.get('id') or '')
+        if not artist_id or artist_id == _VARIOUS_ARTISTS_ID:
+            return
+
+        def _arrived(data):
+            try:
+                if not data or not _album_is_alive(album):
+                    return
+                tags = _dm.artist_detail_tags(data)
+                if not tags:
+                    return
+                for md, _key in _album_metadata_targets(album, metadata):
+                    for tag, value in tags.items():
+                        md[tag] = value
+                entry = _APPLIED_BY_ALBUM.get(id(album))
+                if entry:
+                    entry[1].update(tags)              # a file that attaches to its track later gets them too
+                _refresh_album_ui(album)
+                if op is not None:
+                    plugin_log.detail(op, f'artist {artist_id}: ' + ', '.join(sorted(tags)))
+            except Exception:
+                log.debug('Discogs Enrichment: the artist details could not be written', exc_info=True)
+
+        client.get_artist(artist_id, _arrived)
+    except Exception:
+        log.debug('Discogs Enrichment: the artist details could not be asked for', exc_info=True)
+
+
 def streaming_links_processor(api, album, metadata, release) -> None:
     """Every album: the streaming and store links MusicBrainz lists (Bandcamp_URL, Spotify_URL, ...). They come
     from the url-rels Picard already fetched, so there is no request of ours."""
@@ -1228,6 +1267,8 @@ def process_album(api, album, metadata, release) -> None:
             log.info('Discogs Enrichment: applied fields %r to album %r (%d target(s))',
                      list(fields.keys()), album, len(targets))
             _stage_discogs_artwork(getattr(album, 'id', None), release_data)
+            if not part_of:
+                _fetch_artist_details(client, album, metadata, release_data, op)
 
         master_id = release_data.get('master_id')
         if not master_id:

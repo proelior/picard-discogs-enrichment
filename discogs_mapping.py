@@ -1433,11 +1433,11 @@ def plugin_credit_key(role: str):
     return None
 
 
-def extract_plugin_credits(release: dict[str, Any]) -> dict[str, str]:
-    """Release-level credits as Discogs_Producer, Discogs_Remixer, ...: Discogs' own names (the "(2)" kept),
-    every credit of the release including those limited to some tracks, joined with "; "."""
+def plugin_credits_from(credits) -> dict[str, str]:
+    """The plugin's credit tags (Discogs_Producer, ...) of some Discogs credits: Discogs' own names
+    (the "(2)" kept), joined with "; "."""
     by_key: dict[str, list[str]] = {}
-    for ea in release.get('extraartists') or []:
+    for ea in credits or []:
         name = re.sub(r'\s+', ' ', str(ea.get('name') or '')).strip()
         if not name:
             continue
@@ -1446,6 +1446,12 @@ def extract_plugin_credits(release: dict[str, Any]) -> dict[str, str]:
             if key and name not in by_key.setdefault(key, []):
                 by_key[key].append(name)
     return {tag: '; '.join(by_key[key]) for key, tag in PLUGIN_CREDIT_TAGS if by_key.get(key)}
+
+
+def extract_plugin_credits(release: dict[str, Any]) -> dict[str, str]:
+    """Release-level credits as Discogs_Producer, Discogs_Remixer, ...: every credit of the release,
+    including those limited to some tracks."""
+    return plugin_credits_from(release.get('extraartists'))
 
 
 # ---- the streaming and store links MusicBrainz lists for the release
@@ -1794,6 +1800,63 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
     return out
 
 
+def plugin_track_tags(entry, scope, release) -> dict[str, str]:
+    """One track's Discogs_Track_Position, Discogs_Track_Artist (only when it is not the release's own artist) and
+    Discogs_Track_<Role> (the album-wide credits, the ones naming this track, and the track's own), as the
+    author's plugin writes them. A credit whose track list names no track of the release is left off."""
+    if not isinstance(entry, dict):
+        return {}
+    out: dict[str, str] = {}
+    position = str(entry.get('position') or '').strip()
+    if position:
+        out['Discogs_Track_Position'] = position
+    credit = discogs_album_artist(entry.get('artists'))
+    if credit and fold_for_compare(credit) != fold_for_compare(discogs_album_artist((release or {}).get('artists'))):
+        out['Discogs_Track_Artist'] = credit
+    if scope:
+        credits = list(scope[0]) + credits_naming(entry, scope, release)
+    else:
+        credits = split_scoped_credits((release or {}).get('extraartists') or [])[0] \
+            + [c for c, _names in track_own_credits([entry])]
+    for tag, value in plugin_credits_from(credits).items():
+        out[tag.replace('Discogs_', 'Discogs_Track_', 1)] = value
+    return out
+
+
+def _with_plugin_track_tags(entry, scope, release) -> dict:
+    tags = plugin_track_tags(entry, scope, release)
+    return dict(entry, **{'~discogs_plugin_track': tags}) if tags and isinstance(entry, dict) else entry
+
+
+ARTIST_LIST_LIMIT = 25            # most aliases / groups / members kept per artist, as in the author's plugin
+
+
+def _artist_names(entries) -> list[str]:
+    names: list[str] = []
+    for e in entries or []:
+        n = re.sub(r'\s+', ' ', str(e.get('name') or '') if isinstance(e, dict) else '').strip()
+        if n and n not in names:
+            names.append(n)
+    return names[:ARTIST_LIST_LIMIT]
+
+
+def artist_detail_tags(data) -> dict[str, str]:
+    """Discogs_Artist_Real_Name, Discogs_Artist_Aliases, _Groups, _Members from a Discogs artist (/artists/{id}):
+    names as Discogs gives them (the "(2)" kept), lists de-duplicated, at most 25 each, joined with "; "."""
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, str] = {}
+    real = re.sub(r'\s+', ' ', str(data.get('realname') or '')).strip()
+    if real:
+        out['Discogs_Artist_Real_Name'] = real
+    for key, tag in (('aliases', 'Discogs_Artist_Aliases'), ('groups', 'Discogs_Artist_Groups'),
+                     ('members', 'Discogs_Artist_Members')):
+        names = _artist_names(data.get(key))
+        if names:
+            out[tag] = '; '.join(names)
+    return out
+
+
 def parse_discs(release: dict[str, Any]) -> list[dict]:
     """Split a Discogs tracklist into discs (_parse_discs), each track that a
     credit scoped to its tracks names (CRD-1) carrying those credits as
@@ -1806,6 +1869,8 @@ def parse_discs(release: dict[str, Any]) -> list[dict]:
     if scope:
         for disc in discs:
             disc['tracks'] = [_with_track_credits(entry, scope, release) for entry in disc['tracks']]
+    for disc in discs:                                                  # the plugin's per-track tags
+        disc['tracks'] = [_with_plugin_track_tags(entry, scope, release) for entry in disc['tracks']]
     pooled = pooled_credits_for((release or {}).get('id')) if isinstance(release, dict) else None
     if pooled and len(pooled[0]) == sum(len(d.get('tracks') or ()) for d in discs):
         # CRD-2: the credits the album's other releases scope to these tracks (remember_pooled_credits)
@@ -2147,6 +2212,9 @@ def extract_track_fields(track: dict, position: int, total: int) -> dict[str, st
     # CRD-1: the credits naming this track (parse_discs), each tag with the album's beside them
     for tag, names in (track.get('~discogs_credits') or {}).items():
         out[tag] = list(names)
+    # the plugin's Discogs_Track_Position / _Artist / _<Role> (plugin_track_tags, via parse_discs)
+    for tag, value in (track.get('~discogs_plugin_track') or {}).items():
+        out[tag] = value
     return out
 
 
@@ -2347,6 +2415,10 @@ def resolve_field_value(
     """
     if mode == MODE_MB_ONLY:
         return None
+
+    # the plugin's own per-track tags (Discogs_Track_*) are Discogs' value, whatever the mode: it replaces an old one
+    if field and tag_startswith(field, 'discogs_track_'):
+        return list(new_value) if isinstance(new_value, list) else [new_value]
 
     # NAM-16: an artist's name in other capitals is the same name - Discogs capitalises by its
     # style guide ("Moe."), MusicBrainz keeps the artist's own styling ("moe."): the spelling

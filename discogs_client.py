@@ -34,7 +34,7 @@ from picard.webservice import WSRequest
 
 DISCOGS_HOST = 'api.discogs.com'
 MUSICBRAINZ_HOST = 'musicbrainz.org'
-USER_AGENT = 'DiscogsMetadataEnhancer/0.17.37 (proelior@local.net)'
+USER_AGENT = 'DiscogsMetadataEnhancer/0.17.38 (proelior@local.net)'
 
 
 # Process-wide response cache. Tagging a box set, re-running a lookup, or
@@ -706,3 +706,14 @@ class DiscogsClient:
             handler(document)
 
         self._get(f'/masters/{master_id}', _on_response)
+
+    def get_artist(self, artist_id, handler: Callable[[dict[str, Any] | None], None]) -> None:
+        """Fetch a Discogs artist (real name, aliases, groups, members); the answer is kept like a release's."""
+        def _on_response(document, reply, error):
+            if error or not isinstance(document, dict):
+                log.debug('Discogs Enrichment: artist %s could not be fetched: %s', artist_id, error)
+                handler(None)
+                return
+            handler(document)
+
+        self._get(f'/artists/{artist_id}', _on_response)
